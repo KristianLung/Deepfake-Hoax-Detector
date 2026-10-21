@@ -33,15 +33,16 @@ def _get_model():
 
 
 # PUBLIC FUNCTION
-def predict(img_path):
+def predict(img_path, use_tta=True):
     """
     Predict whether an image is REAL or FAKE.
 
     Args:
         img_path: path to an image file
+        use_tta: if True, average predictions over 4 flipped versions (default True)
 
     Returns:
-        dict with keys: label, confidence, raw_score
+        dict with keys: label, confidence, raw_score, tta_enabled
     """
     if not os.path.exists(img_path):
         raise FileNotFoundError(f"Image not found: {img_path}")
@@ -50,9 +51,21 @@ def predict(img_path):
 
     img = image.load_img(img_path, target_size=(IMG_SIZE, IMG_SIZE))
     arr = image.img_to_array(img) / 255.0
-    arr = np.expand_dims(arr, axis=0)
 
-    score = float(model.predict(arr, verbose=0)[0][0])
+    # TTA BLOCK  (using transformed images of dataset to give new angles of deepfaked data) new 10/15
+    # updated to only use horizontal flips 10/17
+    if use_tta:
+        variants = [
+            arr,
+            np.fliplr(arr),
+        ]
+        batch = np.stack(variants, axis=0)
+        scores = model.predict(batch, verbose=0).flatten()
+        score = float(np.mean(scores))
+    else:
+        arr = np.expand_dims(arr, axis=0)
+        score = float(model.predict(arr, verbose=0)[0][0])
+
 
     # class_indices from training: {'deepfake': 0, 'real': 1}
     label = "REAL" if score > 0.5 else "DEEPFAKE"
@@ -62,6 +75,7 @@ def predict(img_path):
         "label": label,
         "confidence": confidence,
         "raw_score": score,
+        "tta_enabled": use_tta,          # new 10/15
     }
 
 
@@ -69,10 +83,12 @@ def predict(img_path):
 if __name__ == "__main__":
     import sys
     if len(sys.argv) < 2:
-        print("Usage: python detector.py <path_to_image>")
+        print("Usage: python detector.py <path_to_image> [--no-tta]")
         sys.exit(1)
 
-    result = predict(sys.argv[1])
+    use_tta = "--no-tta" not in sys.argv   # new 10/15
+    result = predict(sys.argv[1], use_tta=use_tta)
     print(f"Prediction: {result['label']}")
     print(f"Confidence: {result['confidence'] * 100:.2f}%")
     print(f"Raw score:  {result['raw_score']:.4f}")
+    print(f"TTA:        {'enabled' if use_tta else 'disabled'}")   # new 10/15
